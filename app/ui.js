@@ -48,6 +48,49 @@ let a = 0,
   revision = -1,
   thumbnails,
   hasAudio = true
+let from = 0,
+  span = d,
+  stream = null,
+  base,
+  stopPlayer,
+  stopStrip,
+  frameTimer,
+  dragging = false
+function viewport(width, offset, render = true) {
+  span = clamp(width, Math.min(d, 1), d)
+  from = clamp(offset, 0, d - span)
+  $('zoom').textContent = Number((d / span).toFixed(1)) + '×'
+  $('minus').disabled = span >= d
+  $('plus').disabled = span <= 1
+  $('pan').hidden = span >= d
+  $('pan').max = d - span
+  $('pan').value = from
+  $('ticks').replaceChildren(
+    ...Array.from({ length: 7 }, (_, i) => {
+      const tick = document.createElement('span')
+      tick.textContent = time(from + (i * span) / 6, span <= 12)
+      tick.style.left = (i * 100) / 6 + '%'
+      return tick
+    }),
+  )
+  draw()
+  playhead()
+  clearTimeout(frameTimer)
+  if (render) frameTimer = setTimeout(filmstrip, 160)
+}
+function zoom(factor) {
+  const center = clamp(video.currentTime, from, from + span)
+  const width = clamp(span * factor, Math.min(d, 1), d)
+  viewport(width, center - width / 2)
+}
+$('minus').onclick = () => zoom(2)
+$('plus').onclick = () => zoom(0.5)
+$('zoom').onclick = () => viewport(d, 0)
+$('fit').onclick = () => viewport((b - a) * 1.2, (a + b) / 2 - Math.max(1, (b - a) * 1.2) / 2)
+$('pan').oninput = () => viewport(span, Number($('pan').value))
+function reveal(t) {
+  if (!dragging && (t < from || t > from + span)) viewport(span, t - span / 2)
+}
 async function api(route, body = {}) {
   const file = body instanceof File
   const headers = { 'X-Clipper': key }
@@ -71,7 +114,31 @@ $('dismiss').onclick = () => ($('message').hidden = true)
 $('folder').onclick =
   $('show').onclick =
   $('location').onclick =
-    () => api('folder').catch((e) => notice(e.message))
+    async () => {
+      try {
+        const { names } = await api('folder')
+        if (!names) return
+        $('savedFiles').replaceChildren(
+          ...names.map((name) => {
+            const item = document.createElement('button')
+            item.textContent = name
+            item.onclick = async () => {
+              const res = await fetch('/open', {
+                method: 'POST',
+                headers: { 'X-Clipper': key, 'X-Filename': encodeURIComponent(name) },
+              })
+              if (!res.ok) item.textContent = 'File unavailable'
+            }
+            return item
+          }),
+        )
+        if (!names.length) $('savedFiles').textContent = 'Export a clip to see it here.'
+        $('library').showModal()
+      } catch (e) {
+        notice(e.message)
+      }
+    }
+$('closeClips').onclick = () => $('library').close()
 $('keys').onclick = () => $('shortcuts').showModal()
 $('close').onclick = () => $('shortcuts').close()
 const pad = (n) => String(n).padStart(2, '0')
@@ -94,10 +161,15 @@ function parse(s) {
     .reduce((t, v) => 60 * t + Number(v), 0)
 }
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n))
-const pct = (x) => clamp((100 * x) / d, 0, 100) + '%'
+const pct = (x) => clamp((100 * (x - from)) / span, 0, 100) + '%'
 function draw() {
+  const outside = a > from + span || b < from
+  $('selection').hidden = outside
+  $('strip').classList.toggle('dimmed', outside)
   $('selection').style.left = pct(a)
-  $('selection').style.right = pct(d - b)
+  $('selection').style.right = clamp((100 * (from + span - b)) / span, 0, 100) + '%'
+  $('left').hidden = a < from - 0.00001
+  $('right').hidden = b > from + span + 0.00001
   $('start').value = time(a, true)
   $('end').value = time(b, true)
   $('duration').textContent = time(b - a, true)
@@ -110,11 +182,15 @@ function draw() {
     $(id).setAttribute('aria-valuetext', time(v, true))
   }
   const width = $('strip').clientWidth
-  const small = ((b - a) / d) * width < 34
+  const small = ((b - a) / span) * width < 34
   // Keep both handles within reach even when the selection is narrower than one pixel.
-  const x = clamp(((a + b) / 2 / d) * width, 15, width - 15)
-  $('left').style.transform = small ? 'translateX(' + (x - (a / d) * width - 14) + 'px)' : ''
-  $('right').style.transform = small ? 'translateX(' + (x - (b / d) * width + 14) + 'px)' : ''
+  const x = clamp((((a + b) / 2 - from) / span) * width, 15, width - 15)
+  $('left').style.transform = small
+    ? 'translateX(' + (x - ((a - from) / span) * width - 14) + 'px)'
+    : ''
+  $('right').style.transform = small
+    ? 'translateX(' + (x - ((b - from) / span) * width + 14) + 'px)'
+    : ''
 }
 function playhead() {
   if (limit && video.currentTime >= b) {
@@ -122,7 +198,8 @@ function playhead() {
     video.pause()
     video.currentTime = b
   }
-  $('elapsed').textContent = time(video.currentTime)
+  $('elapsed').textContent = time(video.currentTime, span <= 12)
+  $('needle').hidden = video.currentTime < from || video.currentTime > from + span
   $('needle').style.left = pct(video.currentTime)
 }
 function loop() {
@@ -131,6 +208,7 @@ function loop() {
 }
 function seek(t) {
   limit = false
+  reveal(t)
   video.currentTime = clamp(t, 0, d)
   playhead()
 }
@@ -176,15 +254,16 @@ $('reset').onclick = () => {
   video.pause()
   a = 0
   b = d
+  viewport(d, 0)
   seek(0)
-  draw()
 }
 $('timeline').onpointerdown = (e) => {
   if (e.button !== 0) return
   e.preventDefault()
   const rect = $('strip').getBoundingClientRect(),
     target = e.target.id
-  const pos = (ev) => clamp((ev.clientX - rect.left) / rect.width, 0, 1) * d
+  dragging = true
+  const pos = (ev) => from + clamp((ev.clientX - rect.left) / rect.width, 0, 1) * span
   const origin = pos(e),
     initial = a,
     len = b - a
@@ -196,7 +275,11 @@ $('timeline').onpointerdown = (e) => {
     if (target === 'left' || target === 'right') {
       const left = target === 'left'
       mark(left, (left ? initial : initial + len) + x - origin)
-    } else if (target === 'selection' && (Math.abs(x - origin) * rect.width) / d > 3) {
+    } else if (
+      target === 'selection' &&
+      len < span &&
+      (Math.abs(x - origin) * rect.width) / span > 3
+    ) {
       moved = true
       a = clamp(Math.round((initial + x - origin) * 10) / 10, 0, d - len)
       b = a + len
@@ -206,11 +289,17 @@ $('timeline').onpointerdown = (e) => {
   }
   if (!['left', 'right'].includes(target)) move(e)
   $('timeline').onpointermove = move
-  $('timeline').onlostpointercapture = () => ($('timeline').onpointermove = null)
+  $('timeline').onlostpointercapture = () => {
+    dragging = false
+    $('timeline').onpointermove = null
+  }
 }
 function play(selected = false) {
   limit = selected
-  if (selected) video.currentTime = a
+  if (selected) {
+    reveal(a)
+    video.currentTime = a
+  } else if (video.currentTime >= d - 0.04) seek(0)
   video.play().catch((e) => {
     if (e.name !== 'AbortError') notice('Could not play this video. Try a different source.')
   })
@@ -260,11 +349,14 @@ document.onkeydown = (e) => {
     e.altKey ||
     e.metaKey ||
     $('shortcuts').open ||
+    $('library').open ||
     ['INPUT', 'SELECT'].includes(e.target.tagName)
   )
     return
   const k = e.key.toLowerCase()
   if (k === ' ' && e.target.tagName === 'BUTTON' && e.target.matches(':focus-visible')) return
+  if (k === '+' || k === '=') zoom(0.5)
+  if (k === '-') zoom(2)
   const btn = { ' ': 'play', i: 'markIn', o: 'markOut', m: 'mute', p: 'preview' }[k]
   if (btn) {
     e.preventDefault()
@@ -277,16 +369,27 @@ document.onkeydown = (e) => {
 }
 
 function filmstrip() {
+  stopStrip?.()
+  stopStrip = null
   if (thumbnails) {
+    thumbnails.onloadedmetadata = null
     thumbnails.onseeked = null
     thumbnails.removeAttribute('src')
     thumbnails.load()
   }
-  const ghost = (thumbnails = document.createElement('video'))
   const ctx = $('frames').getContext('2d')
-  ctx.clearRect(0, 0, 1440, 90)
+  const count = Math.max(4, Math.round($('strip').clientWidth / 85))
+  ctx.canvas.width = 144 * count
+  ctx.clearRect(0, 0, 144 * count, 90)
+  if (stream && (span > 15 || span === d)) {
+    stopStrip = storyboard(ctx, base, stream.board, from, span, count)
+    return
+  }
+  const ghost = (thumbnails = document.createElement('video'))
   let i = 0
-  const seekFrame = () => (ghost.currentTime = ((i + 0.5) * d) / 10)
+  const start = from,
+    width = span
+  const seekFrame = () => (ghost.currentTime = start + ((i + 0.5) * width) / count)
   ghost.muted = true
   ghost.onloadedmetadata = seekFrame
   ghost.onseeked = () => {
@@ -304,14 +407,16 @@ function filmstrip() {
       144,
       90,
     )
-    if (++i < 10) seekFrame()
+    if (++i < count) seekFrame()
     else {
+      stopStrip?.()
       ghost.onseeked = null
       ghost.removeAttribute('src')
       ghost.load()
     }
   }
-  ghost.src = video.src
+  if (stream) stopStrip = streamPlayer(ghost, base, stream, () => {}, true)
+  else ghost.src = video.src
 }
 function setFormat(f) {
   format = f
@@ -321,7 +426,7 @@ function setFormat(f) {
   $('qualityLabel').textContent = mp4 ? 'Video quality' : 'Audio quality'
   const choices = mp4
     ? [
-        ['Original resolution', 'original'],
+        [stream ? 'Source · ' + stream.maxHeight + 'p' : 'Original resolution', 'original'],
         ['Up to 720p', '720'],
         ['Up to 480p', '480'],
       ]
@@ -360,22 +465,41 @@ async function status() {
   $('mp3').disabled = !hasAudio
   if (!hasAudio) setFormat('mp4')
   $('name').value = state.title + ' - Clip'
-  $('sample').hidden = !sample
+  stopPlayer?.()
+  stopStrip?.()
+  clearTimeout(frameTimer)
+  stream = null
+  base = '/video/' + key + '/' + revision
+  $('sample').hidden = !sample && !state.remote
+  $('sample').classList.toggle('streaming', state.remote)
+  $('sample').classList.remove('buffering')
+  $('sample').textContent = sample ? 'Sample video' : 'Streaming…'
   $('total').textContent = time(d)
-  $('ticks').replaceChildren(
-    ...Array.from({ length: 7 }, (_, i) => {
-      const span = document.createElement('span')
-      span.textContent = time((i * d) / 6, d < 6)
-      span.style.left = (i * 100) / 6 + '%'
-      return span
-    }),
-  )
+  if (state.android) {
+    $('location').lastChild.textContent = 'Download / Clipper'
+    $('show').textContent = 'My clips'
+  }
+  viewport(d, 0, false)
+  video.onerror = () => notice('This preview could not be played. Try reloading the link.')
+  video.onwaiting = () => $('sample').classList.toggle('buffering', state.remote)
+  video.oncanplay = () => $('sample').classList.remove('buffering')
   video.onloadedmetadata = () => {
-    seek(sample ? 8 : 0)
+    if (!state.remote) seek(sample ? 8 : 0)
     filmstrip()
   }
-  video.onerror = () => notice('This preview could not be played. Try a different video.')
-  video.src = '/video/' + key + '/' + revision
+  if (state.remote) {
+    const response = await fetch(base + '/manifest')
+    if (!response.ok) throw new Error('Could not read stream metadata. Reload the link.')
+    stream = await response.json()
+    $('sample').textContent = 'Streaming · ' + stream.height + 'p preview'
+    stopPlayer = streamPlayer(video, base, stream, notice)
+  } else video.src = base
+  $('quality').options[0].textContent =
+    format === 'mp4'
+      ? stream
+        ? 'Source · ' + stream.maxHeight + 'p'
+        : 'Original resolution'
+      : '320 kbps'
   video.playbackRate = parseFloat($('speed').textContent)
   draw()
 }
@@ -389,7 +513,7 @@ async function run(route, body) {
   document.querySelector('progress').removeAttribute('value')
   const controls = ['load', 'browse', 'paste', 'settings', 'download', 'url']
   controls.forEach((id) => ($(id).disabled = true))
-  const poll = setInterval(() => status().catch(() => {}), 500)
+  const poll = setInterval(() => status().catch((e) => notice(e.message)), 500)
   try {
     const result = await api(route, body)
     if (result.name) notice('Saved ' + result.name, true)

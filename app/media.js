@@ -1,15 +1,24 @@
 const { spawn } = require('node:child_process')
 const { join } = require('node:path')
 const { existsSync } = require('node:fs')
-const { copyFile, rm, mkdir } = require('node:fs/promises')
+const { copyFile, rm, mkdir, mkdtemp } = require('node:fs/promises')
 const { COPYFILE_EXCL } = require('node:fs').constants
 const { homedir } = require('node:os')
 const { randomUUID } = require('node:crypto')
 
-const bin = process.env.CLIPPER_BIN || join(process.env.LOCALAPPDATA, 'Clipper', 'bin')
-const downloads = process.env.CLIPPER_OUTPUT || join(homedir(), 'Downloads', 'Clipper')
-const exe = (name) => join(bin, name + '.exe')
-const ready = () => ['ffmpeg', 'ffprobe', 'yt-dlp', 'deno'].every((n) => existsSync(exe(n)))
+const { createStream, downloadSelection } = require('./stream')
+const windows = process.platform === 'win32'
+const bin =
+  process.env.CLIPPER_BIN ||
+  (windows
+    ? join(process.env.LOCALAPPDATA, 'Clipper', 'bin')
+    : join(process.env.PREFIX || '/usr', 'bin'))
+const downloads =
+  process.env.CLIPPER_OUTPUT ||
+  join(homedir(), windows ? 'Downloads' : 'storage/downloads', 'Clipper')
+const exe = (name) => join(bin, name + (windows ? '.exe' : ''))
+const ready = () =>
+  ['ffmpeg', 'ffprobe', 'yt-dlp', windows ? 'deno' : 'node'].every((n) => existsSync(exe(n)))
 
 function youtube(input) {
   let url
@@ -52,6 +61,11 @@ function run(name, args, job, onLine = () => {}) {
       err = '',
       partial = ''
     child.stdout.setEncoding('utf8').on('data', (data) => {
+      if (name === 'yt-dlp') {
+        out += data
+        if (out.length > 32 * 1024 * 1024) child.kill()
+        return
+      }
       out = (out + data).slice(-64000)
       const lines = (partial + data).split(/\r?\n/)
       partial = lines.pop()
@@ -96,67 +110,30 @@ function run(name, args, job, onLine = () => {}) {
   })
 }
 
-async function fetchVideo(url, dir, job) {
+async function fetchVideo(url, job) {
   const canonical = youtube(url)
-  let title = 'YouTube video'
-  job.status = 'Checking YouTube…'
-  await run(
+  job.status = 'Reading YouTube stream index…'
+  const info = await run(
     'yt-dlp',
     [
       '--ignore-config',
       '--no-playlist',
-      '--no-simulate',
       '--no-cache-dir',
       '--encoding',
       'utf-8',
-      '--ffmpeg-location',
-      bin,
       '--js-runtimes',
-      'deno:' + exe('deno'),
-      '--match-filter',
-      '!is_live & !is_upcoming',
+      windows ? 'deno:' + exe('deno') : 'node:' + process.execPath,
       '--socket-timeout',
       '20',
-      '--retries',
-      '3',
-      '--max-filesize',
-      '8G',
-      '--newline',
-      '--progress',
       '--no-colors',
-      '--print',
-      'before_dl:TITLE:%(title)j',
-      '--progress-template',
-      'download:PROGRESS:%(progress._percent_str)s',
-      '-f',
-      'bv[vcodec^=avc1][height<=1080]+ba[acodec^=mp4a]/b[vcodec^=avc1][height<=1080]/bv[height<=1080]+ba/b',
-      '--merge-output-format',
-      'mp4',
-      '--remux-video',
-      'mp4',
-      '-o',
-      join(dir, 'source.%(ext)s'),
+      '--simulate',
+      '--dump-single-json',
       '--',
       canonical,
     ],
     job,
-    (line) => {
-      if (line.startsWith('TITLE:')) {
-        try {
-          title = JSON.parse(line.slice(6))
-        } catch {
-          /* Keep the fallback title. */
-        }
-      }
-      if (line.startsWith('PROGRESS:')) {
-        job.status = 'Downloading source…'
-        job.percent = parseFloat(line.slice(9)) || 0
-      }
-    },
   )
-  if (!existsSync(join(dir, 'source.mp4')))
-    throw new Error('Choose a recorded video under 8 GB. Live streams are unsupported.')
-  return title
+  return createStream(JSON.parse(info), job.controller?.signal)
 }
 
 async function probe(file, job) {
@@ -202,45 +179,42 @@ function encode(args, length, job) {
   })
 }
 
-async function prepare(dir, title, job, local = false) {
+async function prepare(dir, title, job) {
   job.status = 'Preparing preview…'
-  const source = join(dir, local ? 'input' : 'source.mp4')
+  const source = join(dir, 'input')
   const info = await probe(source, job)
-  let file = source
-  if (local || !info.compatible) {
-    file = join(dir, 'preview.mp4')
-    await encode(
-      [
-        '-i',
-        source,
-        '-map',
-        '0:v:0',
-        '-map',
-        '0:a:0?',
-        ...(info.compatible
-          ? ['-c', 'copy']
-          : [
-              '-vf',
-              'scale=trunc(iw/2)*2:trunc(ih/2)*2',
-              '-c:v',
-              'libx264',
-              '-pix_fmt',
-              'yuv420p',
-              '-preset',
-              'veryfast',
-              '-crf',
-              '18',
-              '-c:a',
-              'aac',
-              '-b:a',
-              '192k',
-            ]),
-        file,
-      ],
-      info.duration,
-      job,
-    )
-  }
+  const file = join(dir, 'preview.mp4')
+  await encode(
+    [
+      '-i',
+      source,
+      '-map',
+      '0:v:0',
+      '-map',
+      '0:a:0?',
+      ...(info.compatible
+        ? ['-c', 'copy']
+        : [
+            '-vf',
+            'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+            '-c:v',
+            'libx264',
+            '-pix_fmt',
+            'yuv420p',
+            '-preset',
+            'veryfast',
+            '-crf',
+            '18',
+            '-c:a',
+            'aac',
+            '-b:a',
+            '192k',
+          ]),
+      file,
+    ],
+    info.duration,
+    job,
+  )
   return { file, source, dir, title, ...info }
 }
 
@@ -268,7 +242,7 @@ async function exportClip(media, options, job, tmp) {
         '-map',
         '0:v:0',
         '-map',
-        '0:a:0?',
+        media.remote ? '1:a:0' : '0:a:0?',
         '-vf',
         'scale=-2:trunc(' + height + '/2)*2',
         '-c:v',
@@ -299,13 +273,17 @@ async function exportClip(media, options, job, tmp) {
         '-b:a',
         quality + 'k',
       ]
+  let dir
   try {
+    let inputs = ['-ss', String(start), '-i', media.source]
+    if (media.remote) {
+      dir = await mkdtemp(join(tmp, 'selection-'))
+      inputs = await downloadSelection(media.remote, options, job, dir)
+      job.status = 'Encoding ' + format.toUpperCase() + '…'
+    }
     await encode(
       [
-        '-ss',
-        String(start),
-        '-i',
-        media.source,
+        ...inputs,
         '-t',
         String(end - start),
         '-map_metadata',
@@ -331,6 +309,7 @@ async function exportClip(media, options, job, tmp) {
       }
     }
   } finally {
+    if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 3 })
     await rm(temp, { force: true })
   }
 }

@@ -6,6 +6,7 @@
     <title>Clipper</title>
     <link rel="icon" href="/favicon.ico" />
     <link rel="stylesheet" href="/style.css" />
+    <script src="/player.js" defer></script>
     <script src="/ui.js" defer></script>
   </head>
   <body>
@@ -93,6 +94,12 @@
           <div class="trim panel">
             <div class="heading">
               <h2 data-icon="cut">Trim clip</h2>
+              <div class="zooms">
+                <button id="minus" aria-label="Zoom out" title="Zoom out (−)">−</button>
+                <button id="zoom" title="Show full timeline">1×</button>
+                <button id="plus" aria-label="Zoom in" title="Zoom into the playhead (+)">+</button>
+                <button id="fit" title="Zoom to selection">Fit clip</button>
+              </div>
               <button id="reset" data-icon="reset">Reset</button>
             </div>
             <div class="timeline" id="timeline">
@@ -118,6 +125,7 @@
               </div>
               <div id="needle"></div>
             </div>
+            <input type="range" id="pan" aria-label="Pan timeline" min="0" step="any" hidden />
             <div class="timefields">
               <label
                 >Start <input id="start" aria-label="Start" spellcheck="false" /><button
@@ -178,8 +186,17 @@
       <p>Set start or end <kbd>I / O</kbd></p>
       <p>Seek one second <kbd>← / →</kbd></p>
       <p>Seek 0.1 seconds <kbd>Shift + ← / →</kbd></p>
+      <p>Zoom timeline <kbd>+ / −</kbd></p>
       <p>Preview selection <kbd>P</kbd></p>
       <p>Mute or unmute <kbd>M</kbd></p>
+    </dialog>
+    <dialog id="library">
+      <div class="heading">
+        <h2>My clips</h2>
+        <button class="icon" id="closeClips" data-icon="close" aria-label="Close"></button>
+      </div>
+      <p>Download / Clipper</p>
+      <div id="savedFiles"></div>
     </dialog>
   </body>
 </html>

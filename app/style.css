@@ -734,3 +734,94 @@ kbd {
     margin-top: 14px;
   }
 }
+.zooms {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  margin-right: 10px;
+}
+.zooms button {
+  color: #d2d6dc;
+  border-radius: 6px;
+  height: 27px;
+  padding: 0 8px;
+  background: #24272b;
+  font-size: 17px;
+}
+.zooms button:hover {
+  color: var(--green);
+  background: #303338;
+}
+#zoom,
+#fit {
+  font-size: 12px;
+}
+#zoom {
+  color: var(--green);
+  min-width: 46px;
+}
+#pan {
+  display: block;
+  width: 100%;
+  accent-color: var(--green);
+  margin: -4px 0 12px;
+  height: 12px;
+  cursor: ew-resize;
+}
+#sample.streaming {
+  color: var(--green);
+  background: #101115bf;
+}
+#sample.buffering::after {
+  content: ' · Buffering…';
+}
+#savedFiles button {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  color: var(--green);
+}
+.strip.dimmed canvas {
+  opacity: 0.3;
+}
+.timefields input {
+  width: 12ch;
+}
+@media (max-width: 590px) {
+  .zooms {
+    gap: 2px;
+    margin: 0;
+  }
+  .zooms button {
+    padding: 0 6px;
+  }
+  #zoom {
+    min-width: 34px;
+  }
+  #fit {
+    font-size: 11px;
+  }
+  .timefields label {
+    min-width: 0;
+    padding: 0 5px;
+    gap: 2px;
+  }
+  .timefields input {
+    width: 11ch;
+  }
+  .trim h2 {
+    font-size: 15px;
+  }
+  .trim h2 svg {
+    display: none;
+  }
+  .handle {
+    width: 18px;
+  }
+  .trim {
+    padding: 11px;
+  }
+}

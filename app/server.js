@@ -11,6 +11,7 @@ const { downloads } = media
 const files = {
   '/': 'index.html',
   '/ui.js': 'ui.js',
+  '/player.js': 'player.js',
   '/style.css': 'style.css',
   '/favicon.ico': 'clipper.ico',
 }
@@ -48,7 +49,14 @@ function serve(req, res, file) {
   res.on('close', () => stream.destroy())
 }
 
+const windows = process.platform === 'win32'
 function launch(url) {
+  if (!windows) {
+    spawn('termux-open-url', [url], { stdio: 'ignore' })
+      .on('error', () => console.log('Open the URL above in Chrome.'))
+      .unref()
+    return
+  }
   const browser = ['ProgramFiles(x86)', 'ProgramFiles', 'LOCALAPPDATA']
     .flatMap((key) =>
       ['Microsoft/Edge/Application/msedge.exe', 'Google/Chrome/Application/chrome.exe'].map((p) =>
@@ -80,6 +88,8 @@ async function start(autoOpen = false) {
   function cancel() {
     if (!job) return
     job.cancelled = true
+    job.controller.abort(new Error('Cancelled'))
+    if (!windows) return job.child?.kill()
     if (job.child?.pid)
       spawn('taskkill.exe', ['/PID', String(job.child.pid), '/T', '/F'], {
         windowsHide: true,
@@ -91,7 +101,7 @@ async function start(autoOpen = false) {
     res.setHeader('Referrer-Policy', 'no-referrer')
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+      "default-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
     )
     const send = (data, code = 200) =>
       res.writeHead(code, { 'Content-Type': 'application/json' }).end(JSON.stringify(data))
@@ -103,7 +113,20 @@ async function start(autoOpen = false) {
         return send({}, 403)
       if (req.method === 'GET' || req.method === 'HEAD') {
         if (Object.hasOwn(files, req.url)) return serve(req, res, join(__dirname, files[req.url]))
-        if (req.url === '/video/' + key + '/' + revision) return serve(req, res, current.file)
+        const base = '/video/' + key + '/' + revision
+        if (current.remote && req.url.startsWith(base + '/')) {
+          const remote = current.remote
+          if (req.url === base + '/manifest') return send(remote.manifest)
+          const path = /^(v|a|sheet)\/(init|\d{1,6})$/.exec(req.url.slice(base.length + 1))
+          if (!path) return send({}, 404)
+          const bytes = await remote.fragment(path[1], path[2])
+          res.setHeader(
+            'Content-Type',
+            path[1] === 'sheet' ? 'image/jpeg' : 'application/octet-stream',
+          )
+          return res.end(bytes)
+        }
+        if (!current.remote && req.url === base) return serve(req, res, current.file)
         return send({}, 404)
       }
       if (req.method !== 'POST' || req.headers['x-clipper'] !== key) return send({}, 403)
@@ -113,13 +136,36 @@ async function start(autoOpen = false) {
           job: job && { status: job.status, percent: job.percent },
           ready: media.ready(),
           revision,
+          remote: !!current.remote,
+          android: !windows,
           title: current.title,
           audio: current.audio,
           duration: current.duration,
         })
       if (req.url === '/folder') {
         await fsp.mkdir(downloads, { recursive: true })
-        spawn('explorer.exe', [downloads], { stdio: 'ignore', windowsHide: true }).unref()
+        if (windows)
+          spawn('explorer.exe', [downloads], { stdio: 'ignore', windowsHide: true }).unref()
+        else {
+          const entries = await fsp.readdir(downloads, { withFileTypes: true })
+          return send({
+            names: entries
+              .filter((f) => f.isFile() && /\.(mp3|mp4)$/i.test(f.name))
+              .map((f) => f.name),
+          })
+        }
+        return send({})
+      }
+      if (!windows && req.url === '/open') {
+        const name = decodeURIComponent(req.headers['x-filename'] || '')
+        if (
+          !/^[^/\\]+\.(mp3|mp4)$/i.test(name) ||
+          !(await fsp.lstat(join(downloads, name))).isFile()
+        )
+          return send({}, 404)
+        spawn('termux-open', [join(downloads, name)], { stdio: 'ignore' })
+          .on('error', () => {})
+          .unref()
         return send({})
       }
       if (req.url === '/cancel') {
@@ -138,7 +184,7 @@ async function start(autoOpen = false) {
         body = JSON.parse(data || '{}')
       }
       if (job) return send({ error: 'A task is already running.' }, 409)
-      job = { status: 'Preparing…', percent: 0 }
+      job = { status: 'Preparing…', percent: 0, controller: new AbortController() }
       let dir
       try {
         if (req.url === '/export') {
@@ -148,26 +194,23 @@ async function start(autoOpen = false) {
         let next
         if (req.url === '/sample')
           next = { file: sample, source: sample, title: 'Alpine Sunset', duration: 24, audio: true }
+        else if (req.url === '/load') next = await media.fetchVideo(body.url, job)
         else {
           dir = await fsp.mkdtemp(join(tmp, 'input-'))
-          const local = req.url === '/local'
-          let title
-          if (local) {
-            title = decodeURIComponent(req.headers['x-filename'] || 'Local video').replace(
-              /\.[^.]+$/,
-              '',
-            )
-            job.status = 'Opening file…'
-            const length = Number(req.headers['content-length'])
-            if (!length || length > 8 * 1024 ** 3) throw new Error('Choose a video under 8 GB.')
-            let total = 0
-            req.on('data', (buf) => {
-              total += buf.length
-              job.percent = (total / length) * 100
-            })
-            await pipeline(req, fs.createWriteStream(join(dir, 'input')))
-          } else title = await media.fetchVideo(body.url, dir, job)
-          next = await media.prepare(dir, title, job, local)
+          const title = decodeURIComponent(req.headers['x-filename'] || 'Local video').replace(
+            /\.[^.]+$/,
+            '',
+          )
+          job.status = 'Opening file…'
+          const length = Number(req.headers['content-length'])
+          if (!length || length > 8 * 1024 ** 3) throw new Error('Choose a video under 8 GB.')
+          let total = 0
+          req.on('data', (buf) => {
+            total += buf.length
+            job.percent = (total / length) * 100
+          })
+          await pipeline(req, fs.createWriteStream(join(dir, 'input')))
+          next = await media.prepare(dir, title, job)
         }
         if (job.cancelled) throw new Error('Cancelled')
         const old = current
@@ -190,7 +233,7 @@ async function start(autoOpen = false) {
   origin = 'http://127.0.0.1:' + server.address().port
   const url = origin + '/#' + key
   const timer = setInterval(() => {
-    if (autoOpen && !job && Date.now() - seen > 125000) close()
+    if (autoOpen && windows && !job && Date.now() - seen > 125000) close()
   }, 15000)
   async function close() {
     clearInterval(timer)
