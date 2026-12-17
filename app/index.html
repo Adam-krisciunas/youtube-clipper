@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Clipper</title>
+    <link rel="icon" href="/favicon.ico" />
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/ui.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <div class="logo"><img src="/favicon.ico" alt="" width="34" height="34" />Clipper</div>
+        <span class="ready" id="ready">Checking tools</span>
+        <button
+          id="keys"
+          class="icon"
+          title="Keyboard shortcuts"
+          aria-label="Keyboard shortcuts"
+          data-icon="keyboard"
+        ></button>
+        <button id="folder" class="secondary" data-icon="folder">My clips</button>
+      </div>
+    </header>
+    <main class="wrap">
+      <form id="source">
+        <div class="urlbox">
+          <svg class="youtube" viewBox="0 0 28 20" aria-hidden="true">
+            <rect width="28" height="20" rx="6" fill="#ff393d" />
+            <path d="M11 5.5v9l8-4.5" fill="white" />
+          </svg>
+          <input
+            id="url"
+            aria-label="YouTube link"
+            placeholder="Paste a YouTube link here"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button type="button" id="paste" data-icon="paste">Paste</button>
+        </div>
+        <button id="load" class="primary">Load video <span data-icon="arrow"></span></button>
+        <button type="button" id="browse" class="secondary" data-icon="upload">Open file</button>
+        <input hidden id="file" type="file" accept="video/*,.mkv,.avi,.mov,.webm" />
+      </form>
+      <div id="busy" class="notice" hidden>
+        <span class="spin"></span><span id="task"></span><progress max="100"></progress
+        ><button id="cancel">Cancel</button>
+      </div>
+      <div id="message" role="status" class="notice" hidden>
+        <span id="text"></span><button id="show">Open folder</button
+        ><button id="dismiss" class="icon" aria-label="Dismiss" data-icon="close"></button>
+      </div>
+      <div class="workspace">
+        <section class="preview" aria-label="Video preview">
+          <div class="viewer" id="viewer">
+            <video id="video" playsinline preload="auto"></video>
+            <span id="sample">Sample video</span>
+            <div class="controls">
+              <button
+                id="play"
+                title="Play / pause (Space)"
+                aria-label="Play"
+                data-icon="play"
+              ></button>
+              <button
+                id="mute"
+                title="Mute / unmute (M)"
+                aria-label="Mute"
+                data-icon="sound"
+              ></button>
+              <input
+                id="volume"
+                type="range"
+                min="0"
+                max="1"
+                step=".02"
+                value=".65"
+                aria-label="Volume"
+              />
+              <div class="counter">
+                <span id="elapsed">00:00</span><span class="dim"> / </span><span id="total"></span>
+              </div>
+              <button id="speed" title="Change playback speed">1×</button>
+              <button
+                id="full"
+                title="Fullscreen"
+                aria-label="Fullscreen"
+                data-icon="full"
+              ></button>
+            </div>
+          </div>
+          <div class="trim panel">
+            <div class="heading">
+              <h2 data-icon="cut">Trim clip</h2>
+              <button id="reset" data-icon="reset">Reset</button>
+            </div>
+            <div class="timeline" id="timeline">
+              <div id="ticks"></div>
+              <div class="strip" id="strip">
+                <canvas id="frames" width="1440" height="90"></canvas>
+                <div id="selection">
+                  <button
+                    class="handle"
+                    id="left"
+                    role="slider"
+                    aria-label="Start time"
+                    title="Drag to set start"
+                  ></button>
+                  <button
+                    class="handle"
+                    id="right"
+                    role="slider"
+                    aria-label="End time"
+                    title="Drag to set end"
+                  ></button>
+                </div>
+              </div>
+              <div id="needle"></div>
+            </div>
+            <div class="timefields">
+              <label
+                >Start <input id="start" aria-label="Start" spellcheck="false" /><button
+                  id="markIn"
+                  title="Set start at playhead (I)"
+                  aria-label="Set start at playhead"
+                  data-icon="in"
+                ></button
+              ></label>
+              <label
+                >End <input id="end" aria-label="End" spellcheck="false" /><button
+                  id="markOut"
+                  title="Set end at playhead (O)"
+                  aria-label="Set end at playhead"
+                  data-icon="out"
+                ></button
+              ></label>
+              <button id="preview" data-icon="play">Preview clip</button>
+            </div>
+          </div>
+        </section>
+        <aside class="panel">
+          <div class="heading"><h2 data-icon="sliders">Export settings</h2></div>
+          <fieldset id="settings">
+            <legend>Format</legend>
+            <div class="formats">
+              <button id="mp4" aria-pressed="true" data-icon="video">
+                MP4 <small>Video</small>
+              </button>
+              <button id="mp3" aria-pressed="false" data-icon="music">
+                MP3 <small>Audio</small>
+              </button>
+            </div>
+            <label for="quality" id="qualityLabel">Video quality</label>
+            <div class="select">
+              <select id="quality"></select
+              ><span data-icon="down"></span>
+            </div>
+            <label for="name">File name</label>
+            <div class="name">
+              <input id="name" maxlength="110" placeholder="Clip" /><span id="suffix">.mp4</span>
+            </div>
+          </fieldset>
+          <div class="summary">
+            <span data-icon="clock">Clip duration</span><strong id="duration"></strong>
+          </div>
+          <button id="download" class="primary" data-icon="download">Download MP4</button>
+          <button id="location" data-icon="folder">Downloads / Clipper</button>
+        </aside>
+      </div>
+    </main>
+    <dialog id="shortcuts">
+      <div class="heading">
+        <h2>Keyboard shortcuts</h2>
+        <button class="icon" id="close" data-icon="close" aria-label="Close"></button>
+      </div>
+      <p>Play or pause <kbd>Space</kbd></p>
+      <p>Set start or end <kbd>I / O</kbd></p>
+      <p>Seek one second <kbd>← / →</kbd></p>
+      <p>Seek 0.1 seconds <kbd>Shift + ← / →</kbd></p>
+      <p>Preview selection <kbd>P</kbd></p>
+      <p>Mute or unmute <kbd>M</kbd></p>
+    </dialog>
+  </body>
+</html>
