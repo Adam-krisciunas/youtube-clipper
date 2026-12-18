@@ -54,6 +54,8 @@ The installer adds FFmpeg, Python, yt-dlp, [yt-dlp-ejs](https://github.com/yt-dl
 
 ## Windows maintenance
 
+If a download fails with HTTP 503, close Clipper, wait two minutes for the helper to exit and run **Repair Clipper.cmd** from this extracted folder. This clears incomplete Node and FFmpeg downloads and replaces their private binaries after verifying the packages. It preserves saved clips, system tools and PATH. The online installer tries the FFmpeg publisher's GitHub release first and then gyan.dev. For offline installation, keep the supplied offline folder beside setup.ps1. Allow about 1.2 GB for the ZIP, extracted folder and installation.
+
 Close Clipper before installing an updated release. Rerun setup from the new ZIP to update the app and any changed tools. To repair missing tools, rerun setup. To uninstall, close the app, wait for its helper to exit, then remove `%LOCALAPPDATA%\Clipper` and the two Clipper shortcuts. Saved clips stay in Downloads.
 
 The installer fetches the following upstream tools directly. Their respective licenses apply.
